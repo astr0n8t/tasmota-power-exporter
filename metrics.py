@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
+import math
 import sys
 import signal
 import httpx
@@ -22,12 +23,26 @@ class TasmotaCollector(object):
     def collect(self):
         response = asyncio.run(self.fetch())
 
+        seen = set()
         for key in response:
+            parts = response[key].split()
+            if not parts:
+                continue
+            try:
+                metric = float(parts[0])
+            except ValueError:
+                # Tasmota pages can contain non-numeric rows (e.g. relay
+                # state); skip them instead of failing the whole scrape.
+                continue
+            if not math.isfinite(metric):
+                continue
             metric_name = "tasmota_" + key.lower().replace(" ", "_")
-            metric = response[key].split()[0]
-            unit = None
-            if len(response[key].split()) > 1:
-                unit = response[key].split()[1]
+            unit = parts[1] if len(parts) > 1 else None
+            if (metric_name, unit) in seen:
+                # Two labels can normalize to the same metric; emitting
+                # both would produce duplicate samples for one series.
+                continue
+            seen.add((metric_name, unit))
 
             if (
                 "today" in metric_name
